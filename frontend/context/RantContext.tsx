@@ -13,6 +13,7 @@ import {
   ReactNode,
   useContext,
   useState,
+  useEffect,
 } from "react";
 import { useAuth } from "@/context/AuthContext";
 
@@ -32,6 +33,11 @@ export type Like = {
   likedById: string;
 };
 
+export type RantFeedResponse = {
+  data: Rant[];
+  nextCursor: string | null;
+  hasMore: boolean;
+};
 
 export type RantComment = {
   id: string;
@@ -44,6 +50,9 @@ type RantActions = {
   rants: Rant[];
   isLoading: boolean;
   feedError: Error | null;
+  hasMore: boolean;
+  nextCursor: string | null;
+  loadMore: () => Promise<void>;
   createRant: (rant: { title: string; content: string }) => Promise<Rant>;
   addComment: (rantId: string, content: string) => Promise<void>;
   likeRant: (rantId: string) => Promise<void>;
@@ -113,13 +122,44 @@ function toRant(rant: ApiRant): Rant {
 function RantActionsProvider({ children }: { children: ReactNode }) {
   const { userToken } = useAuth();
   const queryClient = useQueryClient();
-  const feedQuery = useQuery<Rant[], Error>({
-    queryKey: RANT_FEED_KEY,
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [allRants, setAllRants] = useState<Rant[]>([]);
+  const [hasMore, setHasMore] = useState(true);
+
+  const feedQuery = useQuery<{ data: ApiRant[]; nextCursor: string | null; hasMore: boolean }, Error>({
+    queryKey: [...RANT_FEED_KEY, cursor],
     queryFn: async () => {
-      const response = await axios.get<ApiRant[]>(apiUrl("/rants"));
-      return response.data.map(toRant);
+      const params = new URLSearchParams();
+      if (cursor) params.append("cursor", cursor);
+      params.append("limit", "10");
+      
+      const response = await axios.get<{ data: ApiRant[]; nextCursor: string | null; hasMore: boolean }>(
+        apiUrl(`/rants?${params}`)
+      );
+      return response.data;
     },
   });
+
+  const loadMore = async () => {
+    if (!hasMore || feedQuery.isPending) return;
+    
+    const newCursor = feedQuery.data?.nextCursor;
+    if (newCursor) {
+      setCursor(newCursor);
+    }
+  };
+
+  useEffect(() => {
+    if (feedQuery.data) {
+      setAllRants((prev) => 
+        cursor === null ? feedQuery.data!.data.map(toRant) : [
+          ...prev,
+          ...feedQuery.data!.data.map(toRant),
+        ]
+      );
+      setHasMore(feedQuery.data.hasMore);
+    }
+  }, [feedQuery.data, cursor]);
 
   const createRantMutation = useMutation<
     Rant,
@@ -135,6 +175,8 @@ function RantActionsProvider({ children }: { children: ReactNode }) {
       return toRant(response.data);
     },
     onSuccess: async () => {
+      setCursor(null);
+      setAllRants([]);
       await queryClient.invalidateQueries({ queryKey: RANT_FEED_KEY });
     },
   });
@@ -185,9 +227,12 @@ function RantActionsProvider({ children }: { children: ReactNode }) {
   });
 
   const value: RantActions = {
-    rants: feedQuery.data || [],
-    isLoading: feedQuery.isPending,
+    rants: allRants,
+    isLoading: feedQuery.isPending && allRants.length === 0,
     feedError: feedQuery.error,
+    hasMore,
+    nextCursor: feedQuery.data?.nextCursor || null,
+    loadMore,
     createRant: createRantMutation.mutateAsync,
     addComment: async (rantId, content) => {
       await addCommentMutation.mutateAsync({ rantId, content });
@@ -195,6 +240,8 @@ function RantActionsProvider({ children }: { children: ReactNode }) {
     likeRant: likeRantMutation.mutateAsync,
     unlikeRant: unlikeRantMutation.mutateAsync,
     refreshFeed: async () => {
+      setCursor(null);
+      setAllRants([]);
       await queryClient.invalidateQueries({ queryKey: RANT_FEED_KEY });
     },
   };

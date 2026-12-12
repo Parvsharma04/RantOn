@@ -9,17 +9,43 @@ import {
 } from "@/context/RantContext";
 import { Heart, MessageSquare, Share2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 
 export default function Home() {
   const { user } = useAuth();
-  const { rants, isLoading, feedError, createRant } = useRantActions();
+  const { rants, isLoading, feedError, createRant, loadMore, hasMore } = useRantActions();
   const [newRant, setNewRant] = useState({
     title: "",
     content: "",
   });
   const router = useRouter();
   const [actionError, setActionError] = useState<string | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      async (entries) => {
+        if (entries[0].isIntersecting && hasMore && !isLoadingMore && !isLoading) {
+          setIsLoadingMore(true);
+          try {
+            await loadMore();
+          } catch (error) {
+            console.error("Failed to load more rants:", error);
+          } finally {
+            setIsLoadingMore(false);
+          }
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    if (sentinelRef.current) {
+      observer.observe(sentinelRef.current);
+    }
+
+    return () => observer.disconnect();
+  }, [hasMore, isLoadingMore, isLoading, loadMore]);
 
   const handleAddRant = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,6 +134,11 @@ export default function Home() {
           />
         ))}
       </div>
+
+      <div ref={sentinelRef} className="mt-8 h-px" />
+      {isLoadingMore && (
+        <p className="mt-4 text-center text-sm text-gray-500">Loading more rants...</p>
+      )}
     </main>
   );
 }
