@@ -5,10 +5,17 @@ type IdParams = { id: string };
 
 export const getAllRants = async (req: Request, res: Response) => {
   try {
+    const cursor = req.query.cursor as string | undefined;
+    const limit = Math.min(parseInt(req.query.limit as string) || 10, 50);
+
     const rants = await prisma.rant.findMany({
+      take: limit + 1,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { r_id: cursor } : undefined,
+      orderBy: { createdAt: "desc" },
       include: {
-        author: true, 
-        likes: true, 
+        author: true,
+        likes: true,
         _count: {
           select: {
             comments: true,
@@ -16,9 +23,16 @@ export const getAllRants = async (req: Request, res: Response) => {
         },
       },
     });
-    res.json(
-      rants
-    );
+
+    const hasMore = rants.length > limit;
+    const data = hasMore ? rants.slice(0, -1) : rants;
+    const nextCursor = hasMore ? data[data.length - 1]?.r_id : null;
+
+    res.json({
+      data,
+      nextCursor,
+      hasMore,
+    });
   } catch (error) {
     res.status(500).json({ error: (error as Error).message });
   }
